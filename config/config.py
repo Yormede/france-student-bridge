@@ -36,8 +36,18 @@ RETRY_DELAYS = [2, 5, 10]
 
 SERVER_HOST = os.environ.get("BIND_HOST", "0.0.0.0")
 SERVER_PORT = int(os.environ.get("BIND_PORT", "8765"))
+PUBLIC_BASE_URL = os.environ.get(
+    "PUBLIC_BASE_URL",
+    f"http://localhost:{SERVER_PORT}",
+).rstrip("/")
 
 DEFAULT_AGENT_ID = None
 MODEL_REFRESH_INTERVAL = 3600
+DEFAULT_IMAGE_AGENT_ID = int(os.environ.get("FS_IMAGE_AGENT_ID", "64"))
+DEFAULT_IMAGE_MODEL = os.environ.get("FS_IMAGE_MODEL", "gpt-5.6-sol")
+MAX_UPLOAD_BYTES = int(os.environ.get("MAX_UPLOAD_BYTES", str(20 * 1024 * 1024)))
+MAX_IMAGE_DOWNLOAD_BYTES = int(
+    os.environ.get("MAX_IMAGE_DOWNLOAD_BYTES", str(50 * 1024 * 1024))
+)
 
 IMAGES_DIR.mkdir(parents=True, exist_ok=True)

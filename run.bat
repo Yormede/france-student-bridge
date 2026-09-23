@@ -1,12 +1,20 @@
 @echo off
-setlocal
+setlocal EnableDelayedExpansion
+
+if exist .env (
+    for /f "usebackq tokens=1,* delims==" %%a in (".env") do (
+        set "%%a=%%b"
+    )
+)
 
 if "%FS_EMAIL%"=="" (
-    echo [WARNING] FS_EMAIL n'est pas defini. Set-le via set FS_EMAIL=ton@email.com
+    echo [WARNING] FS_EMAIL n'est pas defini. Set-le dans .env ou via set FS_EMAIL=ton@email.com
 )
 if "%FS_PASSWORD%"=="" (
-    echo [WARNING] FS_PASSWORD n'est pas defini. Set-le via set FS_PASSWORD=ton_mdp
+    echo [WARNING] FS_PASSWORD n'est pas defini. Set-le dans .env ou via set FS_PASSWORD=ton_mdp
 )
+
+set PYTHONIOENCODING=utf-8
 
 if "%BIND_HOST%"=="" set BIND_HOST=0.0.0.0
 if "%BIND_PORT%"=="" set BIND_PORT=8765

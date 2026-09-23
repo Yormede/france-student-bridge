@@ -1,9 +1,9 @@
-import time
-import json
-import subprocess
 import base64
+import json
 import os
 from pathlib import Path
+import subprocess
+import time
 import httpx
 from config.config import (
     AUTH_EMAIL, AUTH_PASSWORD, API_BASE_URL, FRONTEND_URL,
@@ -55,6 +55,30 @@ class AuthManager:
         except Exception:
             return time.time() + 300
 
+    def _login_via_api(self):
+        email = os.environ.get("FS_EMAIL", AUTH_EMAIL)
+        password = os.environ.get("FS_PASSWORD", AUTH_PASSWORD)
+        if not email or not password:
+            raise ValueError("FS_EMAIL and FS_PASSWORD are required")
+        r = self._client.post(
+            f"{API_BASE_URL}/user/login",
+            json={"email": email, "password": password},
+        )
+        r.raise_for_status()
+        data = r.json()
+        self._token = data["token"]
+        expires_at = data.get("expiresAt") or data.get("expires_at")
+        if isinstance(expires_at, (int, float)):
+            self._expires_at_sec = (
+                expires_at / 1000
+                if expires_at > 10_000_000_000
+                else expires_at
+            )
+        else:
+            self._expires_at_sec = time.time() + 86400
+        self._save_store()
+        return self._token
+
     def _login_via_puppeteer(self):
         """Get JWT via Puppeteer headless SSO flow (WHMCS -> IA portal)."""
         script_path = Path(__file__).parent / "get_jwt.js"
@@ -62,27 +86,25 @@ class AuthManager:
             raise RuntimeError(f"get_jwt.js introuvable: {script_path}")
 
         env = os.environ.copy()
-        env["FS_EMAIL"] = AUTH_EMAIL
-        env["FS_PASSWORD"] = AUTH_PASSWORD
+        env["FS_EMAIL"] = os.environ.get("FS_EMAIL", AUTH_EMAIL)
+        env["FS_PASSWORD"] = os.environ.get("FS_PASSWORD", AUTH_PASSWORD)
 
-        print("[AUTH] Lancement Puppeteer SSO...")
         result = subprocess.run(
             ["node", str(script_path)],
-            capture_output=True, text=True, timeout=120,
+            capture_output=True,
+            text=True,
+            timeout=120,
             env=env,
         )
-
         if result.returncode != 0:
             raise RuntimeError(f"Puppeteer SSO echoue: {result.stderr.strip()}")
 
         token = result.stdout.strip()
         if not token or len(token) < 50:
-            raise RuntimeError(f"JWT invalide depuis Puppeteer: {token[:30]}...")
-
+            raise RuntimeError("JWT invalide depuis Puppeteer")
         self._token = token
         self._expires_at_sec = self._parse_jwt_expiry(token)
         self._save_store()
-        print(f"[AUTH] JWT obtenu (expire dans {int(self._expires_at_sec - time.time())}s)")
         return self._token
 
     def _get_token_via_nextauth(self):
@@ -99,17 +121,21 @@ class AuthManager:
         return self._token
 
     def _do_auth_flow(self):
-        # 1. Puppeteer SSO (primary)
+        # Direct API is fastest and currently supported. SSO remains a fallback.
+        try:
+            return self._login_via_api()
+        except Exception:
+            pass
+
         try:
             return self._login_via_puppeteer()
-        except Exception as e:
-            print(f"[AUTH] Puppeteer echoue: {e}")
+        except Exception:
+            pass
 
-        # 2. NextAuth cookies (fallback)
         try:
             return self._get_token_via_nextauth()
-        except Exception as e:
-            print(f"[AUTH] NextAuth fallback echoue: {e}")
+        except Exception:
+            pass
 
         raise RuntimeError(
             "Impossible de s'authentifier. Verifie FS_EMAIL / FS_PASSWORD."
@@ -126,10 +152,11 @@ class AuthManager:
         if self._pending is not None:
             return self._pending
 
-        self._pending = self._do_auth_flow()
-        token = self._pending
-        self._pending = None
-        return token
+        try:
+            self._pending = self._do_auth_flow()
+            return self._pending
+        finally:
+            self._pending = None
 
     def get_headers(self):
         token = self.get_token()

@@ -7,8 +7,25 @@ Adaptateur OpenAI /v1/chat/completions -> format bridge France Student.
 import json
 import uuid
 
-from sse_parser import extract_output_from_events
-from tool_loop import ToolLoop, parse_function_call, has_function_call, build_tool_prompt, is_tool_native
+from tool_loop import parse_function_call, has_function_call
+
+
+def extract_openai_images(messages):
+    """Return image_url references from OpenAI multimodal messages."""
+    images = []
+    for message in messages:
+        content = message.get("content", "")
+        if not isinstance(content, list):
+            continue
+        for part in content:
+            if not isinstance(part, dict) or part.get("type") != "image_url":
+                continue
+            image_url = part.get("image_url", "")
+            if isinstance(image_url, dict):
+                image_url = image_url.get("url", "")
+            if image_url:
+                images.append(image_url)
+    return images
 
 
 def openai_messages_to_text(messages):
@@ -24,8 +41,6 @@ def openai_messages_to_text(messages):
                 if isinstance(part, dict):
                     if part.get("type") == "text":
                         text_parts.append(part.get("text", ""))
-                    elif part.get("type") == "image_url":
-                        text_parts.append("[IMAGE]")
                 else:
                     text_parts.append(str(part))
             content = "\n".join(text_parts)
@@ -57,7 +72,7 @@ def openai_messages_to_text(messages):
     return "\n\n".join(parts)
 
 
-def openai_response_to_sse(output, model_name="gpt-5.5", delta_mode=False):
+def openai_response_to_sse(output, model_name="gpt-5.6-sol", delta_mode=False):
     """Convertit la sortie bridge en format OpenAI Chat Completion."""
     content = output.get("content", {})
     text = content.get("text", "")
@@ -84,6 +99,14 @@ def openai_response_to_sse(output, model_name="gpt-5.5", delta_mode=False):
             function_calls = [{"name": fc.get("name", ""), "arguments": json.dumps(fc.get("arguments", {}), ensure_ascii=False)}]
 
     has_tool_calls = bool(function_calls)
+    if not has_tool_calls:
+        links = [
+            item.get("downloadUrl")
+            for item in output.get("downloadedImages", [])
+            if item.get("downloadUrl")
+        ]
+        if links:
+            text = (text + "\n\n" if text else "") + "\n".join(links)
 
     choice = {
         "index": 0,
@@ -126,7 +149,7 @@ def openai_response_to_sse(output, model_name="gpt-5.5", delta_mode=False):
 
     return {
         "id": f"chatcmpl-{uuid.uuid4().hex[:12]}",
-        "object": "chat.completion",
+        "object": "chat.completion.chunk" if delta_mode else "chat.completion",
         "created": int(time.time()),
         "model": output.get("model") or model_name,
         "choices": [choice],

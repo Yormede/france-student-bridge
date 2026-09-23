@@ -63,6 +63,55 @@ async def parse_sse_stream(response, timeout=30):
         }
 
 
+def parse_sse_stream_sync(response):
+    event_type = ""
+    data_buffer = ""
+    last_event_id = None
+
+    for line in response.iter_lines():
+        if line == "":
+            if event_type and data_buffer:
+                try:
+                    parsed = json.loads(data_buffer)
+                except (json.JSONDecodeError, ValueError):
+                    parsed = {"raw": data_buffer}
+                yield {
+                    "event": event_type,
+                    "data": parsed,
+                    "last_event_id": last_event_id,
+                }
+            event_type = ""
+            data_buffer = ""
+            continue
+
+        match = SSE_LINE_RE.match(line)
+        if not match:
+            if data_buffer:
+                data_buffer += "\n" + line
+            continue
+
+        field, value = match.groups()
+        if value.startswith(" "):
+            value = value[1:]
+        if field == "event":
+            event_type = value
+        elif field == "data":
+            data_buffer += value
+        elif field == "id":
+            last_event_id = value
+
+    if event_type and data_buffer:
+        try:
+            parsed = json.loads(data_buffer)
+        except (json.JSONDecodeError, ValueError):
+            parsed = {"raw": data_buffer}
+        yield {
+            "event": event_type,
+            "data": parsed,
+            "last_event_id": last_event_id,
+        }
+
+
 def extract_output_from_events(events):
     text_parts = []
     reasoning_parts = []
@@ -86,7 +135,7 @@ def extract_output_from_events(events):
         etype = ev["event"]
         data = ev["data"]
 
-        if etype == "response.created":
+        if etype in ("stream.open", "response.created"):
             chat_id = data.get("chat_id") or chat_id
             user_message_id = data.get("user_message_id") or user_message_id
 
@@ -146,8 +195,6 @@ def extract_output_from_events(events):
             created_at = msg.get("createdAt") or created_at
             finish_reason = "completed"
 
-            used_ids = msg.get("usedFileIds") or []
-            used_ids_v2 = msg.get("usedFilesV2Ids") or []
             parts = msg.get("parts") or []
             if isinstance(parts, list):
                 for part in parts:
@@ -175,10 +222,6 @@ def extract_output_from_events(events):
                                     image_items.append({**i, "type": "image_generation_call", "done": True})
                         elif isinstance(val, dict) and val.get("id"):
                             image_items.append({**val, "type": "image_generation_call", "done": True})
-
-            for fid in used_ids + used_ids_v2:
-                if fid not in [i.get("id") for i in image_items if i.get("id")]:
-                    image_items.append({"id": fid, "type": "image_generation_call", "done": True})
 
         elif etype == "error":
             error_message = data.get("message", "Unknown error")
